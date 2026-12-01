@@ -8,7 +8,7 @@ import { deckAccess } from "@/server/services/deck-access";
  * A password-protected presentation is served only under /sites/<slug>/_access/<token>/, with a
  * token the PHP app gave the visitor who entered the password (src/server/services/deck-access.ts).
  */
-export async function GET(_req: Request, ctx: RouteContext<"/sites/[slug]/[[...path]]">) {
+export async function GET(req: Request, ctx: RouteContext<"/sites/[slug]/[[...path]]">) {
   const { slug } = await ctx.params;
   let path = (await ctx.params).path ?? [];
   if (!/^[a-z0-9-]{3,64}$/.test(slug)) return new Response("Not found", { status: 404 });
@@ -46,7 +46,7 @@ export async function GET(_req: Request, ctx: RouteContext<"/sites/[slug]/[[...p
       ? `sites/${slug}/${previous.externalId}`
       : `sites/${slug}`;
   }
-  const res = await serveStoredFile(prefix, path, { untrusted: true, fallbackIndex: true });
+  const res = await serveStoredFile(prefix, path, { untrusted: true, fallbackIndex: true, req });
   if (access === "allowed") {
     res.headers.set("Cache-Control", "private, no-store");
     res.headers.set("X-Robots-Tag", "noindex");

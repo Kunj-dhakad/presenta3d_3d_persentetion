@@ -59,6 +59,29 @@ export const UNTRUSTED_DOCUMENT_CSP = [
   "base-uri 'none'",
 ].join("; ");
 
+/**
+ * The same policy for one request, with this server's own address written out next to 'self'.
+ * Safari (every browser on iPhone / iPad) does not match 'self' inside a sandboxed document (its origin
+ * is opaque), so it blocked the deck's own files (deck.json: an empty, black presentation). Chrome matches
+ * 'self' by the document's address, so nothing changes there. The address is taken from the request's
+ * host headers and used only when it is a plain host name.
+ */
+export function untrustedDocumentCsp(req?: Request): string {
+  if (!req) return UNTRUSTED_DOCUMENT_CSP;
+  const origins = new Set<string>();
+  const proto = (req.headers.get("x-forwarded-proto") ?? "").split(",")[0].trim().toLowerCase();
+  for (const name of ["x-forwarded-host", "host"]) {
+    const host = (req.headers.get(name) ?? "").split(",")[0].trim().toLowerCase();
+    if (!/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:\d{1,5})?$/.test(host)) continue;
+    const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+    origins.add(`${proto === "http" || proto === "https" ? proto : local ? "http" : "https"}://${host}`);
+  }
+  if (!origins.size) return UNTRUSTED_DOCUMENT_CSP;
+  return UNTRUSTED_DOCUMENT_CSP.split("'self'").join(`'self' ${[...origins].join(" ")}`);
+}
+
+type ServeOptions = { untrusted: boolean; immutable?: boolean; fallbackIndex?: boolean; req?: Request };
+
 /** Resolve `segments` under `root`, refusing traversal. Returns null for invalid paths. */
 export function safeJoin(root: string, segments: string[]): string | null {
   if (segments.some((s) => s === "" || s === "." || s === ".." || s.includes("\\") || s.includes("\0"))) return null;
@@ -70,7 +93,7 @@ export function safeJoin(root: string, segments: string[]): string | null {
 export async function serveFile(
   root: string,
   segments: string[],
-  opts: { untrusted: boolean; immutable?: boolean; fallbackIndex?: boolean },
+  opts: ServeOptions,
 ): Promise<Response> {
   let rel = segments.length ? segments : ["index.html"];
   let abs = safeJoin(root, rel);
@@ -92,7 +115,7 @@ export async function serveFile(
   return fileResponse(abs, body, opts);
 }
 
-function fileResponse(file: string, body: Uint8Array, opts: { untrusted: boolean; immutable?: boolean }) {
+function fileResponse(file: string, body: Uint8Array, opts: ServeOptions) {
   const headers = new Headers({
     "Content-Type": contentTypeFor(file),
     "X-Content-Type-Options": "nosniff",
@@ -103,7 +126,7 @@ function fileResponse(file: string, body: Uint8Array, opts: { untrusted: boolean
     "Referrer-Policy": "no-referrer",
   });
   if (opts.untrusted) {
-    headers.set("Content-Security-Policy", UNTRUSTED_DOCUMENT_CSP);
+    headers.set("Content-Security-Policy", untrustedDocumentCsp(opts.req));
     headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=(), payment=()");
   }
   return new Response(new Uint8Array(body), { status: 200, headers });
@@ -139,7 +162,7 @@ async function getStored(key: string, cacheable: boolean): Promise<Uint8Array | 
 export async function serveStoredFile(
   prefix: string,
   segments: string[],
-  opts: { untrusted: boolean; immutable?: boolean; fallbackIndex?: boolean },
+  opts: ServeOptions,
 ): Promise<Response> {
   if (segments.some((s) => !s || s === "." || s === ".." || s.includes("/") || s.includes("\\") || /[\u0000-\u001f\u007f]/.test(s))) {
     return new Response("Bad path", { status: 400 });
